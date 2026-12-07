@@ -3,7 +3,7 @@
 // suggests sideboarding, and answers questions. It never clicks or changes the game.
 (function () {
   'use strict';
-  const VERSION = '0.13.0';
+  const VERSION = '0.13.1';
   if (window.__rbCoach && window.__rbCoach.version === VERSION) { window.__rbCoach.toggle(); return; }
   if (window.__rbCoach && window.__rbCoach.stop) window.__rbCoach.stop();
   document.getElementById('rb-coach')?.remove();
@@ -1968,7 +1968,7 @@ If the excerpts and card texts don't settle it, say "Ruling: Unclear" and say ex
   function advisorHtml(st) {
     const a = deckAdvisor(st); if (!a) return '';
     let h = `<div class="r do"><div class="h">Deck advisor</div><div style="opacity:.7;font-size:11px">From your list in the lobby and your ${a.n} recorded game${a.n === 1 ? '' : 's'} with this legend. Small samples are noisy: treat these as things to test, not verdicts.</div>`;
-    h += `<div style="font-size:12px;margin-top:4px">Curve (cost 0·1·2·3·4·5+): ${a.curve.join(' · ')} · ${a.units} units, ${a.cheapUnits} costing 2 or less</div>`;
+    h += `<div style="font-size:12px;margin-top:4px">${a.cheapUnits} units cost 2 or less.</div>`; // the full curve is in the profile above
     if (a.notes.length) h += `<ul>${a.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
     if (a.n < 4) h += `<div style="font-size:12px">Card-by-card advice starts after 4 finished games (${a.n} so far).</div>`;
     else {
