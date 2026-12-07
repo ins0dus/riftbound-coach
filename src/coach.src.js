@@ -3,7 +3,7 @@
 // suggests sideboarding, and answers questions. It never clicks or changes the game.
 (function () {
   'use strict';
-  const VERSION = '0.12.4';
+  const VERSION = '0.13.0';
   if (window.__rbCoach && window.__rbCoach.version === VERSION) { window.__rbCoach.toggle(); return; }
   if (window.__rbCoach && window.__rbCoach.stop) window.__rbCoach.stop();
   document.getElementById('rb-coach')?.remove();
@@ -114,7 +114,7 @@
       turn: +A('data-turn-number') || 0, myTurn: A('data-active-player-id') === viewer, viewer,
       myScore: +A('data-viewer-score') || 0, oppScore: +A('data-opponent-score') || 0,
       step: (document.querySelector('[data-turn-step]') || null)?.getAttribute('data-turn-step') || '',
-      hand: [], champion: [], legends: [], oppLegends: [], units: [], gear: [], hidden: [], runes: [],
+      hand: [], handIds: [], champion: [], legends: [], oppLegends: [], units: [], gear: [], hidden: [], runes: [],
       bf: {}, chain: [], log: [], floatE: 0, floatP: 0,
     };
     st.solo = /single|goldfish|solo/i.test(st.mode);
@@ -123,7 +123,7 @@
     q('[data-drop-zone="hand"][data-card-id]').forEach((el) => {
       const id = el.getAttribute('data-card-id'); if (seenHand.has(id)) return; seenHand.add(id);
       if (el.closest('[data-zone-owner="opponent"],[data-player-layer="opponent"],[data-visual-owner="opponent"],[role="dialog"]')) return; // revealed opponent cards
-      const img = q('img', el).find((i) => i.alt && i.alt !== 'Hidden card'); if (img) st.hand.push(img.alt);
+      const img = q('img', el).find((i) => i.alt && i.alt !== 'Hidden card'); if (img) { st.hand.push(img.alt); st.handIds.push({ id, name: img.alt }); }
     });
     // log (newest first)
     q('[data-log-action-kind]').slice(0, 40).forEach((e) => {
@@ -825,6 +825,7 @@
       const g = this.cur; if (!g) return;
       g.lastTurn = st.turn;
       if (!g.ownBF) g.ownBF = this.ownBattlefield();
+      try { const om = oppMemory(st); if (om && om.seen) g.oppSeen = { ...om.seen }; } catch (e) { /* ignore */ }
       if (!g.opp && st.oppLegends[0] && !/hidden/i.test(st.oppLegends[0].name)) g.opp = st.oppLegends[0].name;
       if (!g.myLegend && st.legendNames[0] && !/hidden/i.test(st.legendNames[0])) g.myLegend = st.legendNames[0];
       if (!g.order && st.turn >= 1) g.order = (st.turn % 2 === 1) === st.myTurn ? 'First' : 'Second';
@@ -853,6 +854,10 @@
       if (type === 'spell' && a.mine) this.played(a.name);
       if (type === 'log') {
         let m;
+        // short game log for the History tab: plays, fights, scoring, deaths
+        if (/^(Played|Conquered|Scored|Moved .+ to (?:trash|base|.+)|Equipped|Chain resolved|Revealed)/.test(a.text) && !/rune\b/i.test(a.text)) {
+          g.log = g.log || []; if (g.log.length < 400) g.log.push(`T${g.lastTurn} ${a.mine === false ? 'Opp' : a.mine === true ? 'Me' : '·'}: ${a.text}`);
+        }
         if (/^Conquered/.test(a.text)) a.mine === false ? g.oppConquers++ : g.conquers++;
         if (/^Scored \d+ at turn start/.test(a.text)) a.mine === false ? g.oppHolds++ : g.holds++;
       }
@@ -1477,7 +1482,7 @@ ${LESSONS.map((l) => '- ' + l).join('\n')}`;
 #rb-coach ul.xs{margin:0 0 6px 18px;padding:0;font-size:12px;opacity:.9}#rb-coach .more{font-size:11px;opacity:.55;margin-top:2px}
 </style>
 <header><span>⚔ Coach <span style="opacity:.6;font-weight:400">v${VERSION}</span></span><span><button data-a="ai" title="AI mode on/off">🤖</button><button data-a="set" title="Settings">⚙</button><button data-a="min" title="Minimize">–</button><button data-a="x" title="Hide (run the script again to show)">×</button></span></header>
-<nav><button data-t="glance" class="on">Glance</button><button data-t="now">Details</button><button data-t="board">Board</button><button data-t="side">Sideboard</button><button data-t="ask">Ask</button><button data-t="judge">Judge</button><button data-t="stats">Stats</button><button data-t="tests">Tests</button></nav>
+<nav><button data-t="glance" class="on">Glance</button><button data-t="now">Details</button><button data-t="board">Board</button><button data-t="side">Sideboard</button><button data-t="ask">Ask</button><button data-t="judge">Judge</button><button data-t="deck">Deck</button><button data-t="history">History</button><button data-t="stats">Stats</button><button data-t="tests">Tests</button></nav>
 <div class="b"></div><div class="s"></div>`;
   document.body.appendChild(panel);
   const body = panel.querySelector('.b'), foot = panel.querySelector('.s');
@@ -1565,6 +1570,8 @@ ${LESSONS.map((l) => '- ' + l).join('\n')}`;
     if (e.target.matches('[data-fbsend]')) { const all = learn.all(); all.forEach((x) => { if (x.type === 'thumbsDown' && !x.sent) x.queued = true; }); store.set('learn', all); e.target.textContent = FEEDBACK_URL ? 'Sending…' : 'Queued ✓ — sends automatically once the server is live'; flushFeedback(); return; }
     if (e.target.matches('[data-tapes]')) { tapes.save(); e.target.textContent = copyText(JSON.stringify(tapes.all())) ? 'Copied ✓ — paste it to Claude' : 'Copy failed'; return; }
     if (e.target.matches('[data-learn]')) { e.target.textContent = copyText(JSON.stringify(learn.all())) ? 'Copied ✓ — paste it to Claude' : 'Copy failed'; return; }
+    if (e.target.matches('[data-oppexport]')) { const st2 = lastState; const om = st2 ? oppMemory(st2) : {}; e.target.textContent = copyText(oppListText(om.legend, om.seen)) ? 'Copied ✓' : 'Copy failed'; return; }
+    if (e.target.matches('[data-oppexport-g]')) { const g = rec.games().find((x) => x.id === e.target.getAttribute('data-oppexport-g')); e.target.textContent = g && copyText(oppListText(g.opp, g.oppSeen)) ? 'Copied ✓' : 'Copy failed'; return; }
     if (e.target.matches('[data-csv]')) { e.target.textContent = copyText(toCSV(rec.games())) ? 'Copied ✓ — paste into the Game Log' : 'Copy failed'; return; }
     if (e.target.matches('[data-json]')) { e.target.textContent = copyText(JSON.stringify(rec.games())) ? 'Copied ✓' : 'Copy failed'; return; }
     const del = e.target.closest('[data-del]'); if (del) { store.set('games', rec.games().filter((g) => g.id !== del.getAttribute('data-del'))); lastHtml = ''; render(true); return; }
@@ -1578,7 +1585,7 @@ ${LESSONS.map((l) => '- ' + l).join('\n')}`;
     if (e.target.matches('[data-save]')) { store.set('apiKey', body.querySelector('#rbk').value.trim()); store.set('model', body.querySelector('#rbm').value || 'claude-sonnet-5-5'); store.set('aiCap', +body.querySelector('#rbcap').value || 40); store.set('aiEffort', body.querySelector('#rbeff').value || 'medium'); const k = store.get('apiKey', ''); if (k) callClaude('Reply with the single word OK.', 'ping', 5, (t, err) => { ai.err = err ? 'API key test failed: ' + err : ''; lastHtml = ''; render(true); }); settings = false; lastHtml = ''; render(true); }
   });
   ['keydown', 'keyup', 'keypress', 'paste', 'copy', 'cut'].forEach((ev) => window.addEventListener(ev, (e) => { if ((panel.contains(e.target) || (fbBox && fbBox.contains(e.target))) && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) e.stopImmediatePropagation(); }, true));
-  body.addEventListener('change', (e) => { if (e.target.id === 'rbdeck') { store.set('testDeck', e.target.value); lastHtml = ''; render(true); } });
+  body.addEventListener('change', (e) => { if (/^rbh[dro]$/.test(e.target.id)) { const f = store.get('histFilter', { deck: '', result: '', opp: '' }); f[{ rbhd: 'deck', rbhr: 'result', rbho: 'opp' }[e.target.id]] = e.target.value; store.set('histFilter', f); lastHtml = ''; render(true); return; } if (e.target.id === 'rbdeck') { store.set('testDeck', e.target.value); lastHtml = ''; render(true); } });
   body.addEventListener('keydown', (e) => { if (e.target.id === 'rbq' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAsk(); } if (e.target.id === 'rbj' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitJudge(); } e.stopPropagation(); });
   body.addEventListener('keyup', (e) => e.stopPropagation()); body.addEventListener('keypress', (e) => e.stopPropagation());
   function submitAsk() {
@@ -1848,6 +1855,128 @@ If the excerpts and card texts don't settle it, say "Ruling: Unclear" and say ex
     if (scores['Interaction'] >= 7) notes.push('Lots of instant-speed interaction: hold runes up on their turn.');
     return { N, units: unitN, spells: spells.reduce((a, [, k]) => a + k, 0), gear: gear.reduce((a, [, k]) => a + k, 0), curve, avgCost, mightPerE, t, fast, scores, notes };
   }
+  // ---------------- deck tracker: cards left in my deck and the odds of drawing them ----------------
+  // Counts every physical card (by RiftAtlas card id) seen in my hand or on my side of the board this game.
+  const deckTrack = {
+    g: null,
+    update(st) {
+      const gid = (rec.cur && rec.cur.id) || st.room;
+      if (!this.g || this.g.id !== gid) { const saved = store.get('dtrack', null); this.g = saved && saved.id === gid ? saved : { id: gid, seen: {} }; }
+      let ch = false;
+      const add = (id, name) => {
+        if (!id || !name || /hidden/i.test(name) || this.g.seen[id]) return;
+        const c = card(name); if (!c || c.isLegend || /rune|battlefield|token/i.test(c.type)) return;
+        this.g.seen[id] = name; ch = true;
+      };
+      st.handIds.forEach((x) => add(x.id, x.name));
+      st.units.concat(st.gear).forEach((u) => { if (u.mine) add(u.id, u.name); });
+      if (ch) store.set('dtrack', this.g);
+    },
+    // remaining copies by card name, from the lobby list
+    left(st) {
+      const dl = myDecklist(st); const deck = dl && dl.deck; if (!deck || !deck.main) return null;
+      const gone = {}; Object.values((this.g || { seen: {} }).seen).forEach((n) => { gone[norm(n)] = (gone[norm(n)] || 0) + 1; });
+      if (deck.champion) { const k = norm(deck.champion); if (gone[k]) gone[k]--; } // the chosen champion starts outside the deck
+      const rows = Object.entries(deck.main).map(([n, k]) => { const c = card(n); return { n: c ? c.name : n, c, total: k, left: Math.max(0, k - (gone[norm(n)] || 0)) }; });
+      const N = rows.reduce((a, r) => a + r.left, 0), total = rows.reduce((a, r) => a + r.total, 0);
+      return { rows, N, total, deck };
+    },
+  };
+  // chance of at least one copy among the next k cards (hypergeometric)
+  function drawOdds(N, c, k) {
+    if (!N || !c) return 0; if (c >= N) return 1;
+    let miss = 1; for (let i = 0; i < Math.min(k, N); i++) miss *= (N - c - i) / (N - i);
+    return Math.max(0, 1 - miss);
+  }
+  function viewDeck(st) {
+    try { deckTrack.update(st); } catch (e) { /* ignore */ }
+    const t = deckTrack.left(st);
+    if (!t) return '<div class="r info">Open your deck in the RiftAtlas lobby once, then start a game. The tracker needs your list to know what\'s left.</div>';
+    const pc = (x) => (x >= 0.995 ? '100' : x < 0.005 ? '0' : Math.round(x * 100)) + '%';
+    const rows = [...t.rows].sort((a, b) => b.left - a.left || ((a.c || {}).e || 0) - ((b.c || {}).e || 0));
+    let h = `<div class="r do"><div class="h">Your deck: ${t.N} of ${t.total} cards left</div><div style="opacity:.7;font-size:11px">Counted from cards you've drawn or played this game. A card recycled to the bottom still counts as gone.</div>
+<table style="width:100%;font-size:12px;margin-top:4px"><tr><th align=left>Card</th><th>Cost</th><th>Left</th><th>Next draw</th><th>Next 3</th></tr>${rows.map((r) => `<tr style="${r.left ? '' : 'opacity:.4'}"><td>${B(r.n)}</td><td align=center>${r.c ? r.c.e + (r.c.p ? '+' + r.c.p + 'P' : '') : ''}</td><td align=center>${r.left}/${r.total}</td><td align=center>${pc(drawOdds(t.N, r.left, 1))}</td><td align=center>${pc(drawOdds(t.N, r.left, 3))}</td></tr>`).join('')}</table></div>`;
+    // grouped odds: the questions players actually ask
+    const grp = (label, f) => { const c = t.rows.filter((r) => r.c && f(r.c)).reduce((a, r) => a + r.left, 0); return `<li>${label}: <b>${c}</b> left · next draw ${pc(drawOdds(t.N, c, 1))} · next 3 ${pc(drawOdds(t.N, c, 3))}</li>`; };
+    h += `<div class="r info"><div class="h">Odds by type</div><ul>${grp('A unit costing 3 or less', (c) => c.isUnit && (c.e || 0) <= 3)}${grp('Any unit', (c) => c.isUnit)}${grp('A spell', (c) => c.isSpell)}${grp('Removal', (c) => STAT_TAGS.removal.test(c.text))}${grp('A Reaction (can be played on their turn)', (c) => /^REACTION/.test(c.text))}</ul></div>`;
+    // their side
+    const om = oppMemory(st); const seen = Object.entries(om.seen || {}).sort((a, b) => b[1] - a[1]);
+    h += `<div class="r hold"><div class="h">Their cards seen this game${om.legend ? ' — ' + esc(short(om.legend)) : ''}</div>${seen.length ? `<table style="width:100%;font-size:12px">${seen.map(([n, k]) => { const c = card(n); return `<tr><td>${B(n)}</td><td>${c ? esc(c.type) : ''}</td><td align=right>×${k}</td></tr>`; }).join('')}</table><button data-oppexport style="margin-top:6px">Copy their list</button>` : 'Nothing yet.'}</div>`;
+    return h;
+  }
+  const oppListText = (legend, seen) => `${legend ? 'Legend: ' + legend + '\n' : ''}${Object.entries(seen || {}).sort((a, b) => b[1] - a[1]).map(([n, k]) => `${k} ${n}`).join('\n')}\n(cards seen in one game, not a full list)`;
+
+  // ---------------- match history ----------------
+  function viewHistory() {
+    const all = rec.games().filter((g) => g.lastTurn >= 1).slice().reverse();
+    const f = store.get('histFilter', { deck: '', result: '', opp: '' });
+    const decks = [...new Set(all.map((g) => legendOf(g)))], opps = [...new Set(all.map((g) => (g.opp || '?').split(',')[0]))];
+    const list = all.filter((g) => (!f.deck || legendOf(g) === f.deck) && (!f.result || g.result === f.result) && (!f.opp || (g.opp || '?').split(',')[0] === f.opp));
+    const sel = (id, v, opts, label) => `<select id="${id}"><option value="">${label}</option>${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    const w = list.filter((g) => g.result === 'W').length, l = list.filter((g) => g.result === 'L').length;
+    let h = `<div class="r info"><div class="h">Match history — ${list.length} game${list.length === 1 ? '' : 's'} · ${w}-${l}</div>${sel('rbhd', f.deck, decks, 'All decks')} ${sel('rbhr', f.result, ['W', 'L', 'Unfinished'], 'Any result')} ${sel('rbho', f.opp, opps, 'Any opponent')}</div>`;
+    if (!list.length) return h + '<div class="r info">No games yet. Every game you play with the coach on is recorded here.</div>';
+    h += list.slice(0, 60).map((g) => {
+      const key = 'hist:' + g.id; const open = expanded === key;
+      const col = g.result === 'W' ? '#3c8d5a' : g.result === 'L' ? '#b0413e' : '#777';
+      let row = `<div class="r" data-exp="${esc(key)}" style="cursor:pointer;border-left:4px solid ${col}"><b>${esc(g.result || '…')} ${esc(g.score || '')}</b> · ${esc(g.version || legendOf(g))} vs ${esc((g.opp || '?').split(',')[0])} <span style="opacity:.6">· ${esc((g.date || '').replace('T', ' '))} · ${esc(g.order || '')}${g.self ? ' · solo' : ''}</span>`;
+      if (open) {
+        const played = Object.entries(g.cards || {}).filter(([, v]) => v.played).map(([n, v]) => `${n}${v.played > 1 ? ' ×' + v.played : ''}`);
+        const dead = Object.entries(g.cards || {}).filter(([, v]) => v.drawn && !v.played).map(([n]) => n);
+        row += `<div style="font-size:12px;margin-top:6px">Conquers ${g.conquers || 0} · holds ${g.holds || 0} (them: ${g.oppConquers || 0} · ${g.oppHolds || 0})${g.mull != null ? ' · mulliganed ' + g.mull : ''}${g.ended ? '<br>Ended: ' + esc(g.ended) : ''}
+<br><b>You played:</b> ${esc(played.join(', ') || '—')}<br><b>Stuck in hand:</b> ${esc(dead.join(', ') || '—')}
+<br><b>Their cards seen:</b> ${esc(Object.entries(g.oppSeen || {}).map(([n, k]) => k + ' ' + n).join(', ') || '—')}${g.oppSeen ? ` <button data-oppexport-g="${esc(g.id)}">Copy their list</button>` : ''}</div>`;
+        if (g.log && g.log.length) row += `<details style="margin-top:4px"><summary>Game log (${g.log.length} lines)</summary><div style="font-size:11px;max-height:260px;overflow:auto;font-family:monospace">${g.log.map((x) => esc(x)).join('<br>')}</div></details>`;
+      }
+      return row + '</div>';
+    }).join('');
+    return h;
+  }
+
+  // ---------------- deckbuilding advisor (from your own recorded games) ----------------
+  function deckAdvisor(st) {
+    const dl = myDecklist(st); const deck = dl && dl.deck; if (!deck || !deck.main) return null;
+    const leg = (deck.legend || '').split(' ').slice(0, 2).join(' ');
+    const games = rec.games().filter((g) => g.done && !g.self && (g.result === 'W' || g.result === 'L') && legendOf(g).startsWith(leg.split(' ')[0]));
+    const out = { n: games.length, cards: [], notes: [], cuts: [], keeps: [] };
+    const curve = [0, 0, 0, 0, 0, 0]; let units = 0, cheapUnits = 0, n40 = 0;
+    Object.entries(deck.main).forEach(([nm, k]) => { const c = card(nm); if (!c) return; n40 += k; curve[Math.min(5, c.e || 0)] += k; if (c.isUnit) { units += k; if ((c.e || 0) <= 2) cheapUnits += k; } });
+    out.curve = curve; out.units = units; out.cheapUnits = cheapUnits;
+    if (cheapUnits < 8) out.notes.push(`Only ${cheapUnits} units cost 2 or less. With fewer than about 8, many openings have nothing to play on turns 1–2, and opponents take battlefields early.`);
+    if (curve[5] + curve[4] > 12) out.notes.push(`${curve[4] + curve[5]} cards cost 4 or more. Hands full of them are slow; cutting 2–3 usually helps more than adding another big threat.`);
+    // early battlefield control: how often they conquer more than you
+    if (games.length >= 3) {
+      const behind = games.filter((g) => (g.oppConquers || 0) > (g.conquers || 0)).length;
+      if (behind / games.length >= 0.5) out.notes.push(`In ${behind} of ${games.length} games they conquered more often than you: you lose the board more than the late game. Favour cheaper units and ways to break holds.`);
+    }
+    // per card: drawn, played, stuck, win rate when played
+    Object.keys(deck.main).forEach((nm) => {
+      const key = (g) => Object.keys(g.cards || {}).find((x) => norm(x) === norm(nm));
+      let drawn = 0, played = 0, stuck = 0, wPlayed = 0, nPlayed = 0;
+      games.forEach((g) => { const k = key(g); if (!k) return; const v = g.cards[k]; if (v.drawn) drawn++; if (v.played) { played++; nPlayed++; if (g.result === 'W') wPlayed++; } else if (v.drawn) stuck++; });
+      const c = card(nm); out.cards.push({ n: c ? c.name : nm, c, copies: deck.main[nm], drawn, played, stuck, wr: nPlayed ? wPlayed / nPlayed : null, nPlayed });
+    });
+    const base = games.length ? games.filter((g) => g.result === 'W').length / games.length : 0;
+    if (games.length >= 4) {
+      out.cuts = out.cards.filter((r) => r.drawn >= 2 && r.stuck / r.drawn >= 0.5).sort((a, b) => b.stuck / b.drawn - a.stuck / a.drawn).slice(0, 4)
+        .map((r) => ({ ...r, why: `stuck in hand in ${r.stuck} of ${r.drawn} games it was drawn` }));
+      out.cards.filter((r) => r.nPlayed >= 3 && r.wr != null && r.wr <= base - 0.2 && !out.cuts.includes(r)).slice(0, 2).forEach((r) => out.cuts.push({ ...r, why: `won ${Math.round(r.wr * 100)}% of games where you played it (deck average ${Math.round(base * 100)}%)` }));
+      out.keeps = out.cards.filter((r) => r.nPlayed >= 3 && r.wr != null && r.wr >= base + 0.2).sort((a, b) => b.wr - a.wr).slice(0, 4);
+    }
+    return out;
+  }
+  function advisorHtml(st) {
+    const a = deckAdvisor(st); if (!a) return '';
+    let h = `<div class="r do"><div class="h">Deck advisor</div><div style="opacity:.7;font-size:11px">From your list in the lobby and your ${a.n} recorded game${a.n === 1 ? '' : 's'} with this legend. Small samples are noisy: treat these as things to test, not verdicts.</div>`;
+    h += `<div style="font-size:12px;margin-top:4px">Curve (cost 0·1·2·3·4·5+): ${a.curve.join(' · ')} · ${a.units} units, ${a.cheapUnits} costing 2 or less</div>`;
+    if (a.notes.length) h += `<ul>${a.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
+    if (a.n < 4) h += `<div style="font-size:12px">Card-by-card advice starts after 4 finished games (${a.n} so far).</div>`;
+    else {
+      h += a.cuts.length ? `<div style="font-size:12px;margin-top:4px"><b>Consider cutting:</b><ul>${a.cuts.map((r) => `<li>${B(r.n)} (${r.copies}×) — ${esc(r.why)}</li>`).join('')}</ul></div>` : '<div style="font-size:12px">No card stands out as dead weight yet.</div>';
+      if (a.keeps.length) h += `<div style="font-size:12px"><b>Pulling their weight:</b> ${a.keeps.map((r) => `${B(r.n)} (won ${Math.round(r.wr * 100)}% when played)`).join(', ')}</div>`;
+    }
+    return h + '</div>';
+  }
   function viewStats(st) {
     const games = rec.games().filter((g) => g.done && g.result !== 'Unfinished' && !g.self);
     const wl = (gs) => { const w = gs.filter((g) => g.result === 'W').length; return `${w}-${gs.length - w}${gs.length ? ' (' + Math.round(100 * w / gs.length) + '%)' : ''}`; };
@@ -1860,6 +1989,7 @@ If the excerpts and card texts don't settle it, say "Ruling: Unclear" and say ex
         <div style="font-size:12px;margin-top:4px">Curve (Energy 0·1·2·3·4·5+): ${pr.curve.join(' · ')} — avg ${pr.avgCost.toFixed(1)} · ${pr.units} units, ${pr.spells} spells, ${pr.gear} gear · ${pr.fast} Reaction/Action cards</div>
         ${pr.notes.length ? `<ul class="xs">${pr.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>`;
     } else h += `<div class="r info">Deck strength profile appears after the coach has seen a few of your cards in games.</div>`;
+    try { h += advisorHtml(st); } catch (e) { /* ignore */ }
     // results
     if (games.length) {
       const by = (key) => { const m = {}; games.forEach((g) => { const k = key(g) || '?'; (m[k] = m[k] || []).push(g); }); return Object.entries(m).sort((a, b) => b[1].length - a[1].length); };
@@ -1950,18 +2080,19 @@ ${versions.length > 1 ? `<li>Versions: ${versions.map((v) => { const g = real.fi
     // back in the lobby: if the board stays gone for 5s, close the game (the lobby is quiet, so use a timer, not the next render)
     if (!st) { saveLobbyDeck(); if (!render.gone && !/jsdom/i.test(navigator.userAgent)) render.gone = setTimeout(() => { render.gone = 0; try { if (!readState()) rec.left(); } catch (e) { /* ignore */ } }, 5000); }
     if (!st) { // not in a game: settings, tests and ask still work
-      const h = settings ? viewSettings() : tab === 'tests' ? viewTests() : tab === 'stats' ? viewStats(null) : welcomeHtml() + '<div class="r info">Waiting for a game… Open your deck in the lobby once, then start a game. (⚙ settings and the Tests tab work here too.)</div>';
+      const h = settings ? viewSettings() : tab === 'tests' ? viewTests() : tab === 'history' ? viewHistory() : tab === 'stats' ? viewStats(null) : welcomeHtml() + '<div class="r info">Waiting for a game… Open your deck in the lobby once, then start a game. (⚙ settings and the Tests tab work here too.)</div>';
       if (h !== lastHtml || force) { body.innerHTML = h; lastHtml = h; } foot.textContent = ''; return; }
     try { track(st); } catch (e) { console.warn('[coach] track', e); }
     try { oppMemory(st); } catch (e) { /* ignore */ }
     try { rec.tick(st); } catch (e) { console.warn('[coach] rec', e); }
+    try { deckTrack.update(st); } catch (e) { /* ignore */ }
     try { tapes.tick(st); } catch (e) { console.warn('[coach] tape', e); }
     try { aiTriggers(st); } catch (e) { console.warn('[coach] ai', e); }
     lastState = st;
     // don't redraw the Ask tab while typing
     if (!force && (tab === 'ask' || tab === 'judge') && document.activeElement && /^(rbq|rbj)$/.test(document.activeElement.id)) return;
     let h;
-    try { h = settings ? viewSettings() : tab === 'glance' ? welcomeHtml() + viewGlance(st) : tab === 'board' ? viewBoard(st) : tab === 'side' ? viewSide(st) : tab === 'ask' ? viewAsk() : tab === 'judge' ? viewJudge(st) : tab === 'stats' ? viewStats(st) : tab === 'tests' ? viewTests() : viewNow(st); }
+    try { h = settings ? viewSettings() : tab === 'glance' ? welcomeHtml() + viewGlance(st) : tab === 'board' ? viewBoard(st) : tab === 'side' ? viewSide(st) : tab === 'ask' ? viewAsk() : tab === 'judge' ? viewJudge(st) : tab === 'deck' ? viewDeck(st) : tab === 'history' ? viewHistory() : tab === 'stats' ? viewStats(st) : tab === 'tests' ? viewTests() : viewNow(st); }
     catch (e) { h = `<div class="r warn">Coach error: ${esc(e.message)}</div>`; console.warn(e); }
     if (h !== lastHtml || force) { const keep = body.querySelector('#rbq')?.value, keepJ = body.querySelector('#rbj')?.value; body.innerHTML = h; lastHtml = h; if (keep && body.querySelector('#rbq')) body.querySelector('#rbq').value = keep; if (keepJ && body.querySelector('#rbj')) body.querySelector('#rbj').value = keepJ; }
     foot.textContent = `T${st.turn} · ${st.myTurn ? 'your turn' : 'their turn'} · ${st.myScore}–${st.oppScore} · runes ${st.ready}/${st.runes.length} · hand ${st.hand.length}${st.legendNames[0] ? ' · ' + short(st.legendNames[0]) + (rec.cur && rec.cur.version && /v\d/.test(rec.cur.version) ? ' ' + rec.cur.version.match(/v\d+/)[0] : '') : ''}`;
@@ -1980,5 +2111,5 @@ ${versions.length > 1 ? `<li>Versions: ${versions.map((v) => { const g = real.fi
   obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-exhausted', 'data-turn-number', 'data-active-player-id', 'data-viewer-score', 'data-opponent-score', 'data-turn-step', 'data-face-down', 'data-drop-zone', 'data-room-phase'] });
   try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('Set Claude API key…', () => { const k = (prompt('Paste your Claude API key (starts with sk-ant-):', '') || '').trim(); if (k) { store.set('apiKey', k); callClaude('Reply with the single word OK.', 'ping', 5, (t, err) => alert(err ? 'Key saved, but the test failed: ' + err : 'Key saved and working ✓')); } }); } catch (e) { /* ignore */ }
   render(true);
-  window.__rbCoach = { views: { glance: (x) => viewGlance(x), board: (x) => viewBoard(x), side: (x) => viewSide(x), judge: (x) => viewJudge(x), stats: (x) => viewStats(x), tests: () => viewTests(), settings: () => viewSettings() }, readLobbyDeck, judgeFacts, predictFight, deckProfile, myDecklist, stats: (s) => viewStats(s), tapes, resolveConflicts, factCheck, searchRules, judge: (st, q, cb) => judgeClaude(st, q, cb), ruleLine, judgeSuggestions, usage: () => store.get('usage', null), version: VERSION, toggle: () => { panel.style.display = panel.style.display === 'none' ? '' : 'none'; }, stop: () => { obs.disconnect(); panel.remove(); }, readState, ai, aiMaybe, buildContext, learn, advise: (s) => advise(s), glance: (s) => viewGlance(s), tests: () => viewTests(), rec, csv: () => toCSV(rec.games()), sideboard, reminders: () => reminders, render };
+  window.__rbCoach = { deckTrack, drawOdds, deckAdvisor, views: { deck: (x) => viewDeck(x), history: () => viewHistory(), glance: (x) => viewGlance(x), board: (x) => viewBoard(x), side: (x) => viewSide(x), judge: (x) => viewJudge(x), stats: (x) => viewStats(x), tests: () => viewTests(), settings: () => viewSettings() }, readLobbyDeck, judgeFacts, predictFight, deckProfile, myDecklist, stats: (s) => viewStats(s), tapes, resolveConflicts, factCheck, searchRules, judge: (st, q, cb) => judgeClaude(st, q, cb), ruleLine, judgeSuggestions, usage: () => store.get('usage', null), version: VERSION, toggle: () => { panel.style.display = panel.style.display === 'none' ? '' : 'none'; }, stop: () => { obs.disconnect(); panel.remove(); }, readState, ai, aiMaybe, buildContext, learn, advise: (s) => advise(s), glance: (s) => viewGlance(s), tests: () => viewTests(), rec, csv: () => toCSV(rec.games()), sideboard, reminders: () => reminders, render };
 })();
